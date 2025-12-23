@@ -28,7 +28,6 @@ def insert_nota(cliente, data_nota, numero_nf, valor_venda, custo_medio, lucro):
     conn.close()
 
 def get_todas_notas():
-    """Retorna todas as notas para mostrar na tabela do site"""
     conn = sqlite3.connect("data.db")
     cursor = conn.cursor()
     cursor.execute("SELECT id, cliente, numero_nf, valor_venda, data_nota FROM notas ORDER BY id DESC")
@@ -37,7 +36,6 @@ def get_todas_notas():
     return notas
 
 def get_nota_por_id(id_nota):
-    """Busca uma nota específica pelo ID (usado para apagar linha)"""
     conn = sqlite3.connect("data.db")
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM notas WHERE id = ?", (id_nota,))
@@ -46,17 +44,14 @@ def get_nota_por_id(id_nota):
     return nota
 
 def get_nota_por_nf(numero_nf):
-    """Busca nota pelo NÚMERO DA NF (usado na exclusão rápida)"""
     conn = sqlite3.connect("data.db")
     cursor = conn.cursor()
-    # Converte para string para garantir que ache mesmo se digitar texto ou número
     cursor.execute("SELECT * FROM notas WHERE numero_nf = ?", (str(numero_nf),))
     nota = cursor.fetchone()
     conn.close()
     return nota
 
 def delete_nota(id_nota):
-    """Apaga apenas UMA linha do Banco de Dados"""
     conn = sqlite3.connect("data.db")
     cursor = conn.cursor()
     cursor.execute("DELETE FROM notas WHERE id = ?", (id_nota,))
@@ -64,7 +59,6 @@ def delete_nota(id_nota):
     conn.close()
 
 def delete_cliente_completo(cliente_nome):
-    """Apaga TODAS as notas de um cliente (Reset ao apagar planilha)"""
     conn = sqlite3.connect("data.db")
     cursor = conn.cursor()
     cursor.execute("DELETE FROM notas WHERE cliente = ?", (cliente_nome,))
@@ -72,7 +66,6 @@ def delete_cliente_completo(cliente_nome):
     conn.close()
 
 def get_notas_por_cliente(cliente_nome):
-    """Pega tudo que sobrou desse cliente para refazer o Excel"""
     conn = sqlite3.connect("data.db")
     cursor = conn.cursor()
     cursor.execute("""
@@ -83,3 +76,12 @@ def get_notas_por_cliente(cliente_nome):
     notas = cursor.fetchall()
     conn.close()
     return notas
+
+def get_clientes_unicos():
+    """NOVA: Retorna lista de todas as empresas cadastradas"""
+    conn = sqlite3.connect("data.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT DISTINCT cliente FROM notas")
+    clientes = [row[0] for row in cursor.fetchall()]
+    conn.close()
+    return clientes

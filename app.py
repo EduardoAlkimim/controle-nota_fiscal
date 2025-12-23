@@ -3,9 +3,9 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 import os
 import shutil
 import pandas as pd
+import time
 
-# Importando apenas o necessário agora (sem get_todas_notas)
-from database import init_db, insert_nota, delete_nota, get_nota_por_id, get_nota_por_nf, delete_cliente_completo, get_notas_por_cliente
+from database import init_db, insert_nota, delete_nota, get_nota_por_id, get_nota_por_nf, delete_cliente_completo, get_notas_por_cliente, get_clientes_unicos
 from xml_reader import parse_xml
 from excel_export import save_or_update, atualizar_planilha_cliente
 
@@ -15,6 +15,14 @@ init_db()
 os.makedirs("uploads", exist_ok=True)
 os.makedirs("spreadsheets", exist_ok=True)
 
+# CABEÇALHOS QUE MATAM O CACHE (Mantidos, pois são essenciais)
+HEADERS_NO_CACHE = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+# --- CSS CLÁSSICO (O que você gostava) ---
 CSS = """
 <style>
     body { font-family: 'Segoe UI', sans-serif; background: #f4f6f8; color: #333; padding: 20px; }
@@ -30,13 +38,13 @@ CSS = """
     input, button { padding: 12px; border-radius: 6px; border: 1px solid #ccc; width: 100%; box-sizing: border-box; font-size: 15px; }
     button { border: none; font-weight: bold; cursor: pointer; color: white; transition: 0.2s; }
     
-    /* CORES ATUALIZADAS */
-    .btn-upload { background: #2980b9; } .btn-upload:hover { background: #2471a3; } /* Azul para Upload */
-    .btn-green { background: #27ae60; } .btn-green:hover { background: #219150; }   /* Verde para Download */
-    .btn-red { background: #c0392b; } .btn-red:hover { background: #a93226; }       /* Vermelho para Apagar */
-    .btn-manage { background: #34495e; } .btn-manage:hover { background: #2c3e50; } /* Cinza para menu */
+    /* CORES CLÁSSICAS */
+    .btn-upload { background: #2980b9; } .btn-upload:hover { background: #2471a3; } /* Azul */
+    .btn-green { background: #27ae60; } .btn-green:hover { background: #219150; }   /* Verde */
+    .btn-red { background: #c0392b; } .btn-red:hover { background: #a93226; }       /* Vermelho */
+    .btn-manage { background: #34495e; } .btn-manage:hover { background: #2c3e50; } /* Cinza Escuro */
 
-    /* TABELA DE PLANILHAS */
+    /* TABELAS */
     table { width: 100%; border-collapse: collapse; margin-top: 10px; }
     th { background: #f8f9fa; color: #333; padding: 12px; text-align: left; border-bottom: 2px solid #ddd; }
     td { padding: 15px 12px; border-bottom: 1px solid #eee; vertical-align: middle; }
@@ -46,13 +54,12 @@ CSS = """
     .row { display: flex; gap: 20px; }
     .col { flex: 1; }
     a { text-decoration: none; }
-    .alert-box { background: #fff5f5; border: 1px solid #ffcccc; padding: 20px; border-radius: 8px; }
 </style>
 """
 
 @app.get("/")
 def home():
-    return HTMLResponse(f"""
+    html = f"""
     {CSS}
     <div class="container">
         <div class="card">
@@ -76,7 +83,8 @@ def home():
             <a href="/gerenciar" class="col"><button class="btn-manage">📋 Gerenciar Planilhas</button></a>
         </div>
     </div>
-    """)
+    """
+    return HTMLResponse(content=html, headers=HEADERS_NO_CACHE)
 
 @app.post("/upload")
 async def upload(xml: UploadFile, custo: float = Form(...)):
@@ -91,40 +99,42 @@ async def upload(xml: UploadFile, custo: float = Form(...)):
         df = pd.DataFrame([{"Data da Nota": data_nota, "Cliente": cliente, "Número da NF": numero_nf, "Valor da Venda (vNF)": valor_venda, "Custo Médio (informado)": custo, "Lucro Apurado": lucro}])
         save_or_update(df, cliente)
         
-        return HTMLResponse(f"""
-        {CSS}
-        <div class="container" style="text-align:center; margin-top:50px;">
-            <div class="card">
-                <h1 style="color:#27ae60; font-size:60px; margin:0;">✅</h1>
-                <h2 style="margin:10px 0;">Nota Salva!</h2>
-                <p style="font-size:18px;"><strong>{cliente}</strong><br>NF: {numero_nf} | Lucro: R$ {lucro:.2f}</p>
-                <br>
-                <div class="row">
-                    <a href="/" class="col"><button class="btn-upload">Lançar Outra</button></a>
-                    <a href="/gerenciar" class="col"><button class="btn-manage">Ir para Gerenciamento</button></a>
+        return HTMLResponse(
+            f"""
+            {CSS}
+            <div class="container" style="text-align:center; margin-top:50px;">
+                <div class="card">
+                    <h1 style="color:#27ae60; font-size:60px; margin:0;">✅</h1>
+                    <h2 style="margin:10px 0;">Nota Salva!</h2>
+                    <p style="font-size:18px;"><strong>{cliente}</strong><br>NF: {numero_nf} | Lucro: R$ {lucro:.2f}</p>
+                    <br>
+                    <div class="row">
+                        <a href="/" class="col"><button class="btn-upload">Lançar Outra</button></a>
+                        <a href="/gerenciar" class="col"><button class="btn-manage">Ir para Gerenciamento</button></a>
+                    </div>
                 </div>
             </div>
-        </div>
-        """)
+            """,
+            headers=HEADERS_NO_CACHE
+        )
     except Exception as e:
-        return HTMLResponse(f"<h2>Erro: {e}</h2>")
+        return HTMLResponse(f"<h2>Erro: {e}</h2>", headers=HEADERS_NO_CACHE)
     finally:
         if os.path.exists(temp_path): os.remove(temp_path)
 
 @app.get("/gerenciar")
 def gerenciar():
-    # LISTAR ARQUIVOS (PLANILHAS)
     arquivos = os.listdir("spreadsheets")
     linhas_arquivos = ""
+    ts = int(time.time()) # Truque do tempo para evitar cache
     
     if arquivos:
         for arq in arquivos:
-            # arq = "EmpresaX.xlsx"
             linhas_arquivos += f"""
             <tr>
                 <td style="font-size:16px;">📂 <strong>{arq}</strong></td>
                 <td style="width: 140px;">
-                    <a href="/download/{arq}"><button class="btn-green">⬇️ Baixar</button></a>
+                    <a href="/download/{arq}?v={ts}"><button class="btn-green">⬇️ Baixar</button></a>
                 </td>
                 <td style="width: 140px;">
                     <a href="/apagar_planilha/{arq}" onclick="return confirm('CUIDADO: Isso apaga a planilha inteira e limpa os dados dessa empresa. Confirmar?')">
@@ -136,22 +146,14 @@ def gerenciar():
     else:
         linhas_arquivos = "<tr><td colspan='3' style='text-align:center; padding:20px; color:#777;'>Nenhuma planilha criada ainda.</td></tr>"
 
+    # NOTE: Removi o bloco do botão "Regenerar" aqui embaixo, como pediu.
+    
     return HTMLResponse(f"""
     {CSS}
     <div class="container">
         <div style="display:flex; justify-content:space-between; margin-bottom:20px; align-items:center;">
             <h2 style="color:#34495e;">⚙️ Painel de Controle</h2>
             <a href="/"><button class="btn-manage" style="width:auto; padding: 10px 20px;">⬅ Voltar</button></a>
-        </div>
-
-        <div class="card alert-box">
-            <h3 style="color:#c0392b; margin-bottom:10px;">🔥 Correção Rápida (Apagar Linha)</h3>
-            <p style="margin-top:0;">Viu uma nota errada no Excel? Digite o número dela aqui e eu removo do sistema e atualizo a planilha.</p>
-            
-            <form action="/apagar_por_numero_form" method="post" style="display:flex; gap:10px; margin-top:15px;">
-                <input type="text" name="numero_nf" placeholder="Digite o número da Nota Fiscal..." required>
-                <button type="submit" class="btn-red" style="width:200px;">🗑️ Apagar Nota</button>
-            </form>
         </div>
 
         <div class="card">
@@ -168,48 +170,69 @@ def gerenciar():
                 </tbody>
             </table>
         </div>
-    </div>
-    """)
 
-# --- ROTAS FUNCIONAIS ---
+        <div class="card" style="border: 1px solid #ffcccc; background: #fff5f5;">
+            <h3 style="color:#c0392b; margin-bottom:10px;">🔥 Correção Rápida (Apagar Nota)</h3>
+            <p style="margin-top:0;">Digite o número da NF para apagar apenas ela.</p>
+            
+            <form action="/apagar_por_numero_form" method="post" style="display:flex; gap:10px; margin-top:15px;">
+                <input type="text" name="numero_nf" placeholder="Número da Nota Fiscal..." required>
+                <button type="submit" class="btn-red" style="width:200px;">🗑️ Apagar Nota</button>
+            </form>
+        </div>
+    </div>
+    """, headers=HEADERS_NO_CACHE)
+
+# ROTA SECRETA (Sem botão na tela, mas acessível se precisar)
+@app.get("/reparar_tudo")
+def reparar_tudo():
+    clientes = get_clientes_unicos()
+    count = 0
+    for cliente in clientes:
+        atualizar_planilha_cliente(cliente)
+        count += 1
+        
+    return HTMLResponse(f"""
+    {CSS}
+    <div class="container" style="text-align:center; margin-top:50px;">
+        <div class="card">
+            <h1 style="color:#27ae60; font-size:50px; margin:0;">✨</h1>
+            <h2>Manutenção Concluída!</h2>
+            <p><strong>{count}</strong> planilhas foram regeneradas.</p>
+            <br>
+            <a href="/gerenciar"><button class="btn-manage">Voltar</button></a>
+        </div>
+    </div>
+    """, headers=HEADERS_NO_CACHE)
 
 @app.get("/download/{file_name}")
 def download(file_name: str):
     path = f"spreadsheets/{file_name}"
-    if os.path.exists(path): return FileResponse(path, filename=file_name)
+    if os.path.exists(path): return FileResponse(path, filename=file_name, headers=HEADERS_NO_CACHE)
     return RedirectResponse("/gerenciar")
 
 @app.get("/apagar_planilha/{file_name}")
 def apagar_planilha(file_name: str):
-    # 1. Apaga o Arquivo
     path = f"spreadsheets/{file_name}"
     if os.path.exists(path): os.remove(path)
-    
-    # 2. Reseta o Banco para essa empresa
     cliente_nome = file_name.replace(".xlsx", "")
     delete_cliente_completo(cliente_nome)
-    
     return RedirectResponse(url="/gerenciar", status_code=303)
 
 @app.post("/apagar_por_numero_form")
 async def apagar_por_numero_form(numero_nf: str = Form(...)):
     nota = get_nota_por_nf(numero_nf)
-    
     if nota:
-        # Nota existe: apaga e recria excel
         delete_nota(nota[0])
-        try: atualizar_planilha_cliente(nota[1])
-        except: pass
+        atualizar_planilha_cliente(nota[1])
         msg_titulo = "✅ Sucesso"
-        msg_texto = f"A Nota Fiscal <b>{numero_nf}</b> foi apagada e a planilha atualizada."
+        msg_texto = f"A Nota Fiscal <b>{numero_nf}</b> foi apagada."
         cor = "#27ae60"
     else:
-        # Nota não existe
         msg_titulo = "❌ Não encontrada"
-        msg_texto = f"Não encontrei nenhuma nota com o número <b>{numero_nf}</b> no sistema."
+        msg_texto = f"Não encontrei a nota <b>{numero_nf}</b>."
         cor = "#c0392b"
 
-    # Tela de feedback simples
     return HTMLResponse(f"""
     {CSS}
     <div class="container" style="text-align:center; margin-top:50px;">
@@ -221,4 +244,4 @@ async def apagar_por_numero_form(numero_nf: str = Form(...)):
             <a href="/gerenciar"><button class="btn-manage">Voltar</button></a>
         </div>
     </div>
-    """)
+    """, headers=HEADERS_NO_CACHE)
